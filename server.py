@@ -44,6 +44,25 @@ def ensure_data_file():
         with open(DATA_FILE, "w", encoding="utf-8") as f:
             f.write("")
 
+def clear_deleted_data():
+    """清除所有已删除的条目行
+    如果在遍历读取的文件中的某一行所在行中包含 '"d": true'，则清除该行
+    否则保留该行并继续读取下一行，直到最后
+    """
+    with data_lock:
+        # 先读取原文件内容
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            lines = []
+
+        # 重新打开文件写入过滤后的内容
+        with open(DATA_FILE, "w", encoding="utf-8") as f:
+            for line in lines:
+                if '"d": true' not in line:
+                    f.write(line)
+            
 
 def get_local_ips():
     """获取本机可用的局域网 IPv4 地址列表"""
@@ -501,7 +520,15 @@ class UTF8HTTPRequestHandler(BaseHTTPRequestHandler):
                         sse_clients.remove(self)
             return
 
-        # 3. 根路由 /
+        # 3. API: 清除已删除数据
+        if path == "/api/clear_deleted":
+            clear_deleted_data()
+            broadcast_update()
+            self._send_json(200, {"ok": True})
+            return
+        
+        
+        # 4. 根路由 /
         if path == "/" or path == "":
             text_values = query.get("text", [])
             if text_values:
@@ -529,7 +556,7 @@ class UTF8HTTPRequestHandler(BaseHTTPRequestHandler):
                         self.wfile.write(f"{i:03d} | {item['text']}\n".encode("utf-8"))
             return
 
-        # 4. 404
+        # 5. 404
         self.send_response(404)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
@@ -546,6 +573,17 @@ class UTF8HTTPRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
         except Exception:
             self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+            return
+
+        if path == "/api/add":
+            text = body.get("text", "").strip()
+            is_md = bool(body.get("is_md", False))
+            if not text:
+                self._send_json(400, {"ok": False, "error": "Missing text"})
+                return
+            item = append_data(text, is_md)
+            broadcast_update()
+            self._send_json(200, {"ok": True, "item": item})
             return
 
         if path == "/api/edit":
