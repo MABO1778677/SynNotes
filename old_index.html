@@ -1,0 +1,1437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>文本收集同步器</title>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+    <style>
+        :root {
+            --bg: #f5f5f7;
+            --card-bg: #ffffff;
+            --text: #1d1d1f;
+            --text-muted: #86868b;
+            --accent: #0071e3;
+            --border: #e5e5e7;
+            --line-hover: #f0f0f2;
+            --shadow: 0 2px 12px rgba(0,0,0,0.08);
+            --badge-bg: #e8f4fd;
+            --badge-text: #0071e3;
+            --danger: #ff3b30;
+            --danger-bg: #ffebeb;
+            --warning: #ff9500;
+        }
+        [data-theme="dark"] {
+            --bg: #0f0f23;
+            --card-bg: #1a1a2e;
+            --text: #e0e0e0;
+            --text-muted: #888;
+            --accent: #00d4aa;
+            --border: #2a2a3e;
+            --line-hover: rgba(255,255,255,0.05);
+            --shadow: 0 2px 12px rgba(0,0,0,0.3);
+            --badge-bg: rgba(0,212,170,0.1);
+            --badge-text: #00d4aa;
+            --danger: #ff453a;
+            --danger-bg: rgba(255,69,58,0.15);
+            --warning: #ff9f0a;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 0;
+            transition: background 0.3s, color 0.3s;
+        }
+        .container { max-width: 900px; margin: 0 auto; padding: 20px; }
+        .header {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            flex-wrap: wrap;
+            gap: 12px;
+            background: var(--bg);
+            padding: 16px 0;
+        }
+        h1 {
+            color: var(--accent);
+            font-size: 2.2rem;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+        }
+        .status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .live-badge {
+            background: var(--badge-bg);
+            color: var(--badge-text);
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .live-dot {
+            width: 8px;
+            height: 8px;
+            background: var(--badge-text);
+            border-radius: 50%;
+            animation: pulse 2s infinite;
+        }
+        .live-badge.offline .live-dot {
+            background: #ff6b6b;
+            animation: none;
+        }
+        .live-badge.offline {
+            background: rgba(255,107,107,0.1);
+            color: #ff6b6b;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .theme-toggle {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+            box-shadow: var(--shadow);
+        }
+        .theme-toggle:hover { transform: translateY(-1px); }
+        .icon-btn {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 18px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+            box-shadow: var(--shadow);
+            padding: 0;
+            line-height: 1;
+        }
+        .icon-btn:hover { transform: translateY(-1px); }
+        .icon-btn:active { opacity: 0.8; }
+        .nav-btn { display: none; }
+
+        /* 左滑容器 */
+        .line-wrapper {
+            position: relative;
+            margin-bottom: 10px;
+            border-radius: 0 12px 12px 0;
+            overflow: hidden;
+            box-shadow: var(--shadow);
+        }
+        .line-actions {
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            display: flex;
+            align-items: stretch;
+            z-index: 1;
+        }
+        .action-btn {
+            border: none;
+            padding: 0 24px;
+            font-size: 16px;
+            font-weight: 600;
+            color: #fff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: opacity 0.2s;
+        }
+        .action-btn.edit { background: var(--accent); }
+        .action-btn.delete { background: var(--danger); }
+        .action-btn:active { opacity: 0.8; }
+        .line {
+            position: relative;
+            z-index: 2;
+            background: var(--card-bg);
+            border-left: 4px solid var(--accent);
+            padding: 16px 24px;
+            font-size: 18px;
+            line-height: 1.7;
+            word-break: break-all;
+            transition: transform 0.25s ease, background 0.2s;
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .line.open { transform: translateX(-160px); }
+        .line:hover { background: var(--line-hover); }
+        .line-number {
+            color: var(--text-muted);
+            font-size: 14px;
+            font-family: 'SF Mono', 'Courier New', monospace;
+            min-width: 40px;
+            user-select: none;
+            flex-shrink: 0;
+        }
+        .line-content {
+            flex: 1;
+            min-width: 0;
+        }
+        .line-content.markdown {
+            font-size: 16px;
+            line-height: 1.6;
+        }
+        .line-content.markdown h1,
+        .line-content.markdown h2,
+        .line-content.markdown h3,
+        .line-content.markdown h4,
+        .line-content.markdown h5,
+        .line-content.markdown h6 {
+            margin: 0.6em 0 0.3em;
+            color: var(--text);
+        }
+        .line-content.markdown p { margin: 0.4em 0; }
+        .line-content.markdown ul,
+        .line-content.markdown ol,
+        .mobile-preview-content ul,
+        .mobile-preview-content ol {
+            padding: 8px 12px 8px 2em;
+            margin: 0.6em 0;
+            background: rgba(0,0,0,0.03);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+        }
+        [data-theme="dark"] .line-content.markdown ul,
+        [data-theme="dark"] .line-content.markdown ol,
+        [data-theme="dark"] .mobile-preview-content ul,
+        [data-theme="dark"] .mobile-preview-content ol {
+            background: rgba(255,255,255,0.04);
+        }
+        .line-content.markdown li,
+        .mobile-preview-content li {
+            padding: 6px 0;
+            border-bottom: 1px solid var(--border);
+            line-height: 1.6;
+        }
+        .line-content.markdown li:last-child,
+        .mobile-preview-content li:last-child { border-bottom: none; }
+        .line-content.markdown code {
+            background: rgba(0,0,0,0.06);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'SF Mono', 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+        [data-theme="dark"] .line-content.markdown code {
+            background: rgba(255,255,255,0.1);
+        }
+        .line-content.markdown pre {
+            background: rgba(0,0,0,0.06);
+            padding: 10px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 0.5em 0;
+        }
+        [data-theme="dark"] .line-content.markdown pre {
+            background: rgba(255,255,255,0.08);
+        }
+        .line-content.markdown pre code {
+            background: transparent;
+            padding: 0;
+        }
+        .line-content.markdown blockquote {
+            border-left: 3px solid var(--accent);
+            padding-left: 12px;
+            margin: 0.5em 0;
+            color: var(--text-muted);
+        }
+        .line-content.markdown img { max-width: 100%; border-radius: 8px; }
+        .line-content.markdown a { color: var(--accent); }
+        .md-badge {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: 600;
+            background: var(--badge-bg);
+            color: var(--badge-text);
+            padding: 2px 6px;
+            border-radius: 6px;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+        .time-badges {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            align-items: flex-end;
+            flex-shrink: 0;
+            margin-left: 8px;
+        }
+        .time-badge {
+            font-size: 11px;
+            padding: 3px 8px;
+            border-radius: 10px;
+            white-space: nowrap;
+            color: #2e7d32;
+            background: rgba(76, 175, 80, 0.14);
+        }
+        .time-badge.updated {
+            color: #1565c0;
+            background: rgba(33, 150, 243, 0.14);
+        }
+        [data-theme="dark"] .time-badge { color: #81c784; background: rgba(76, 175, 80, 0.18); }
+        [data-theme="dark"] .time-badge.updated { color: #64b5f6; background: rgba(33, 150, 243, 0.18); }
+        .empty-state {
+            text-align: center;
+            color: var(--text-muted);
+            padding: 80px 20px;
+            font-size: 18px;
+        }
+        .empty-state .icon { font-size: 64px; margin-bottom: 20px; opacity: 0.4; }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(-20px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+
+        /* 编辑弹窗 */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.45);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 20px;
+            backdrop-filter: blur(4px);
+        }
+        .modal-overlay.show { display: flex; }
+        .modal {
+            background: var(--card-bg);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 600px;
+            max-height: 90vh;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            animation: modalIn 0.25s ease;
+        }
+        @keyframes modalIn {
+            from { opacity: 0; transform: scale(0.96) translateY(10px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .modal-header {
+            padding: 18px 20px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .modal-title { font-size: 18px; font-weight: 600; }
+        .modal-close {
+            background: none;
+            border: none;
+            font-size: 24px;
+            color: var(--text-muted);
+            cursor: pointer;
+            line-height: 1;
+        }
+        .modal-body {
+            padding: 20px;
+            overflow-y: auto;
+            flex: 1;
+        }
+        .editor-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .mode-switch {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+            color: var(--text-muted);
+        }
+        .switch {
+            position: relative;
+            width: 44px;
+            height: 24px;
+        }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            inset: 0;
+            background: var(--border);
+            border-radius: 24px;
+            transition: 0.2s;
+        }
+        .slider:before {
+            content: "";
+            position: absolute;
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background: white;
+            border-radius: 50%;
+            transition: 0.2s;
+        }
+        .switch input:checked + .slider { background: var(--accent); }
+        .switch input:checked + .slider:before { transform: translateX(20px); }
+        .editor-textarea {
+            width: 100%;
+            min-height: 160px;
+            padding: 14px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 15px;
+            line-height: 1.6;
+            resize: vertical;
+            font-family: inherit;
+            outline: none;
+        }
+        .editor-textarea:focus { border-color: var(--accent); }
+        .preview-label {
+            font-size: 13px;
+            color: var(--text-muted);
+            margin: 14px 0 8px;
+        }
+        .preview-box {
+            min-height: 80px;
+            max-height: 240px;
+            overflow-y: auto;
+            padding: 14px;
+            border: 1px dashed var(--border);
+            border-radius: 10px;
+            background: var(--bg);
+            color: var(--text);
+            font-size: 15px;
+            line-height: 1.6;
+        }
+        .preview-box h1, .preview-box h2, .preview-box h3,
+        .preview-box h4, .preview-box h5, .preview-box h6 {
+            margin: 0.5em 0 0.25em;
+        }
+        .preview-box p { margin: 0.35em 0; }
+        .preview-box ul, .preview-box ol { padding-left: 1.4em; }
+        .preview-box code {
+            background: rgba(0,0,0,0.06);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'SF Mono', 'Courier New', monospace;
+        }
+        [data-theme="dark"] .preview-box code { background: rgba(255,255,255,0.1); }
+        .preview-box pre {
+            background: rgba(0,0,0,0.06);
+            padding: 10px;
+            border-radius: 8px;
+            overflow-x: auto;
+        }
+        [data-theme="dark"] .preview-box pre { background: rgba(255,255,255,0.08); }
+        .preview-box pre code { background: transparent; padding: 0; }
+        .modal-footer {
+            padding: 14px 20px;
+            border-top: 1px solid var(--border);
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+        .btn {
+            padding: 10px 20px;
+            border-radius: 10px;
+            border: none;
+            font-size: 15px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .btn:active { opacity: 0.8; }
+        .btn-primary { background: var(--accent); color: #fff; }
+        .btn-secondary { background: var(--border); color: var(--text); }
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(80px);
+            background: rgba(0,0,0,0.8);
+            color: #fff;
+            padding: 10px 20px;
+            border-radius: 20px;
+            font-size: 14px;
+            z-index: 2000;
+            opacity: 0;
+            transition: all 0.3s ease;
+        }
+        .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+        /* 移动端底部编辑抽屉 */
+        .mobile-sheet-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.4);
+            display: none;
+            z-index: 1100;
+        }
+        .mobile-sheet-overlay.show { display: block; }
+        .mobile-sheet {
+            position: fixed;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 88vh;
+            max-height: 700px;
+            background: var(--card-bg);
+            border-radius: 20px 20px 0 0;
+            z-index: 1101;
+            display: flex;
+            flex-direction: column;
+            transform: translateY(100%);
+            transition: transform 0.28s ease;
+            box-shadow: 0 -8px 40px rgba(0,0,0,0.2);
+        }
+        .mobile-sheet.show { transform: translateY(0); }
+        .mobile-sheet-header {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
+        }
+        .mobile-sheet-title { font-size: 17px; font-weight: 600; }
+        .mobile-btn-text {
+            background: none;
+            border: none;
+            font-size: 16px;
+            padding: 8px 12px;
+            color: var(--text);
+            cursor: pointer;
+        }
+        .mobile-btn-text.primary { color: var(--accent); font-weight: 600; }
+        .mobile-sheet-handle {
+            width: 36px;
+            height: 4px;
+            background: var(--border);
+            border-radius: 2px;
+            margin: 8px auto 0;
+        }
+        .mobile-toolbar {
+            padding: 10px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+        .mobile-tabs {
+            display: flex;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+        .mobile-tab {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            background: none;
+            color: var(--text-muted);
+            font-size: 15px;
+            font-weight: 500;
+            cursor: pointer;
+            position: relative;
+        }
+        .mobile-tab.active { color: var(--accent); }
+        .mobile-tab.active::after {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 25%;
+            right: 25%;
+            height: 3px;
+            background: var(--accent);
+            border-radius: 2px 2px 0 0;
+        }
+        .mobile-sheet-body {
+            flex: 1;
+            overflow: hidden;
+            position: relative;
+        }
+        .mobile-editor-pane, .mobile-preview-pane {
+            position: absolute;
+            inset: 0;
+            padding: 12px 16px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .mobile-editor-pane { display: block; }
+        .mobile-preview-pane { display: none; }
+        .mobile-sheet-body.preview .mobile-editor-pane { display: none; }
+        .mobile-sheet-body.preview .mobile-preview-pane { display: block; }
+        .mobile-editor-textarea {
+            width: 100%;
+            height: 100%;
+            border: none;
+            background: transparent;
+            color: var(--text);
+            font-size: 17px;
+            line-height: 1.7;
+            resize: none;
+            outline: none;
+            font-family: inherit;
+        }
+        .mobile-preview-content {
+            color: var(--text);
+            font-size: 16px;
+            line-height: 1.7;
+            word-break: break-all;
+        }
+        .mobile-preview-content h1, .mobile-preview-content h2, .mobile-preview-content h3,
+        .mobile-preview-content h4, .mobile-preview-content h5, .mobile-preview-content h6 {
+            margin: 0.6em 0 0.3em;
+            color: var(--text);
+        }
+        .mobile-preview-content p { margin: 0.4em 0; }
+        .mobile-preview-content code {
+            background: rgba(0,0,0,0.06);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'SF Mono', 'Courier New', monospace;
+        }
+        [data-theme="dark"] .mobile-preview-content code { background: rgba(255,255,255,0.1); }
+        .mobile-preview-content pre {
+            background: rgba(0,0,0,0.06);
+            padding: 10px;
+            border-radius: 8px;
+            overflow-x: auto;
+        }
+        [data-theme="dark"] .mobile-preview-content pre { background: rgba(255,255,255,0.08); }
+        .mobile-preview-content pre code { background: transparent; padding: 0; }
+        .mobile-preview-content blockquote {
+            border-left: 3px solid var(--accent);
+            padding-left: 12px;
+            margin: 0.5em 0;
+            color: var(--text-muted);
+        }
+
+        /* 自定义弹窗 */
+        .dialog-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.45);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 3000;
+            padding: 20px;
+            backdrop-filter: blur(4px);
+        }
+        .dialog-overlay.show { display: flex; }
+        .dialog-box {
+            background: var(--card-bg);
+            border-radius: 16px;
+            width: 100%;
+            max-width: 360px;
+            padding: 22px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+            animation: dialogIn 0.18s ease;
+        }
+        @keyframes dialogIn {
+            from { opacity: 0; transform: scale(0.96); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        .dialog-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 10px;
+            color: var(--text);
+        }
+        .dialog-msg {
+            font-size: 15px;
+            color: var(--text-muted);
+            line-height: 1.5;
+            margin-bottom: 20px;
+        }
+        .dialog-actions {
+            display: flex;
+            gap: 10px;
+        }
+        .dialog-btn {
+            flex: 1;
+            padding: 11px;
+            border-radius: 10px;
+            border: none;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.15s;
+        }
+        .dialog-btn:active { opacity: 0.8; }
+        .dialog-btn.primary { background: var(--accent); color: #fff; }
+        .dialog-btn.secondary { background: var(--border); color: var(--text); }
+        .dialog-btn.danger { background: var(--danger); color: #fff; }
+
+        /* 操作菜单（长按/左滑） */
+        .action-list { display: flex; flex-direction: column; gap: 0; }
+        .action-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            width: 100%;
+            padding: 16px;
+            border: none;
+            background: transparent;
+            color: var(--text);
+            font-size: 16px;
+            font-weight: 500;
+            cursor: pointer;
+            border-bottom: 1px solid var(--border);
+            transition: background 0.15s;
+        }
+        .action-item:last-child { border-bottom: none; }
+        .action-item:active { background: var(--line-hover); }
+        .action-item.delete { color: var(--danger); }
+
+        @media (max-width: 480px) {
+            .dialog-overlay {
+                align-items: flex-end;
+                justify-content: flex-end;
+                padding: 0;
+                background: rgba(0,0,0,0.35);
+            }
+            .dialog-box {
+                max-width: 100%;
+                width: 100%;
+                border-radius: 20px 20px 0 0;
+                padding: 20px;
+                animation: sheetUp 0.22s ease;
+            }
+            @keyframes sheetUp {
+                from { transform: translateY(100%); }
+                to { transform: translateY(0); }
+            }
+            .dialog-actions {
+                flex-direction: column-reverse;
+                gap: 10px;
+            }
+            .dialog-btn { width: 100%; padding: 14px; }
+            .nav-btn { display: inline-flex; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1><i class="fa-regular fa-clipboard"></i> 文本收集器</h1>
+            <div class="status">
+                <span class="live-badge" id="liveBadge">
+                    <span class="live-dot"></span>
+                    <span id="liveText">实时同步中</span>
+                </span>
+                <button class="icon-btn" onclick="showUsageInfo()" title="使用说明"><i class="fa-solid fa-circle-info"></i></button>
+                <button class="icon-btn nav-btn" onclick="goHome()" title="主页"><i class="fa-solid fa-house"></i></button>
+                <button class="icon-btn nav-btn" onclick="goBack()" title="上一页"><i class="fa-solid fa-arrow-left"></i></button>
+                <button class="theme-toggle" onclick="toggleTheme()" id="themeBtn"><i class="fa-solid fa-moon"></i> 深色</button>
+            </div>
+        </div>
+        <div id="lines-container"></div>
+    </div>
+
+    <!-- 通用弹窗 -->
+    <div class="dialog-overlay" id="dialogOverlay" onclick="closeDialog(false)">
+        <div class="dialog-box" id="dialogBox" onclick="event.stopPropagation()">
+            <div class="dialog-title" id="dialogTitle"></div>
+            <div class="dialog-msg" id="dialogMsg"></div>
+            <div class="dialog-actions" id="dialogActions"></div>
+        </div>
+    </div>
+
+    <!-- 编辑弹窗 -->
+    <div class="modal-overlay" id="editModal" onclick="closeEditModal(event)">
+        <div class="modal" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <div class="modal-title"><i class="fa-solid fa-pen"></i> 编辑内容</div>
+                <button class="modal-close" onclick="hideEditModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="editor-toolbar">
+                    <label class="mode-switch">
+                        <span>Markdown</span>
+                        <label class="switch">
+                            <input type="checkbox" id="mdToggle" onchange="onMdToggleChange()">
+                            <span class="slider"></span>
+                        </label>
+                    </label>
+                    <span id="modeLabel" style="font-size:13px;color:var(--text-muted)">纯文本模式</span>
+                </div>
+                <textarea class="editor-textarea" id="editTextarea" placeholder="输入内容..."></textarea>
+                <div class="preview-label">实时预览</div>
+                <div class="preview-box" id="previewBox"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="hideEditModal()">取消</button>
+                <button class="btn btn-primary" onclick="saveEdit()">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 移动端编辑抽屉 -->
+    <div class="mobile-sheet-overlay" id="mobileSheetOverlay" onclick="hideMobileEdit()"></div>
+    <div class="mobile-sheet" id="mobileEditSheet">
+        <div class="mobile-sheet-handle"></div>
+        <div class="mobile-sheet-header">
+            <button class="mobile-btn-text" onclick="hideMobileEdit()">取消</button>
+            <div class="mobile-sheet-title">编辑内容</div>
+            <button class="mobile-btn-text primary" onclick="saveEdit()">保存</button>
+        </div>
+        <div class="mobile-toolbar">
+            <label class="mode-switch">
+                <span>Markdown</span>
+                <label class="switch">
+                    <input type="checkbox" id="mobileMdToggle" onchange="onMobileMdToggleChange()">
+                    <span class="slider"></span>
+                </label>
+            </label>
+            <span id="mobileModeLabel" style="font-size:13px;color:var(--text-muted)">纯文本模式</span>
+        </div>
+        <div class="mobile-tabs">
+            <button class="mobile-tab active" id="mobileTabEdit" onclick="switchMobileTab('edit')">编辑</button>
+            <button class="mobile-tab" id="mobileTabPreview" onclick="switchMobileTab('preview')">预览</button>
+        </div>
+        <div class="mobile-sheet-body" id="mobileSheetBody">
+            <div class="mobile-editor-pane">
+                <textarea class="mobile-editor-textarea" id="mobileEditTextarea" placeholder="输入内容..." oninput="onMobileEditorInput()"></textarea>
+            </div>
+            <div class="mobile-preview-pane">
+                <div class="mobile-preview-content" id="mobilePreviewBox"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+        const STORAGE_KEY = 'text_collector_theme';
+        let linesCache = [];
+        let eventSource = null;
+        let swipeState = { startX: 0, currentX: 0, activeItem: null };
+
+        // 编辑状态：PC 和移动端共用
+        let editorState = { id: null, text: '', isMd: false, updatedTime: 0, isMobile: false, mobileTab: 'edit' };
+
+        function toggleTheme() {
+            const html = document.documentElement;
+            const btn = document.getElementById('themeBtn');
+            if (html.getAttribute('data-theme') === 'dark') {
+                html.removeAttribute('data-theme');
+                btn.innerHTML = '<i class="fa-solid fa-moon"></i> 深色';
+                localStorage.setItem(STORAGE_KEY, 'light');
+            } else {
+                html.setAttribute('data-theme', 'dark');
+                btn.innerHTML = '<i class="fa-solid fa-sun"></i> 浅色';
+                localStorage.setItem(STORAGE_KEY, 'dark');
+            }
+        }
+
+        function initTheme() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                document.getElementById('themeBtn').innerHTML = '<i class="fa-solid fa-sun"></i> 浅色';
+            }
+        }
+
+        function showUsageInfo() {
+            showAlert('使用说明', '使用 ?text=你的内容 追加文本行  |  左滑数据项可编辑/删除  |  支持 Markdown');
+        }
+
+        function goHome() {
+            // 尝试打开浏览器主页新标签页（受浏览器安全策略限制，不保证所有浏览器生效）
+            window.open('about:home', '_blank');
+        }
+
+        function goBack() {
+            // 网页无法切换到上一个浏览器标签页，这里回退当前标签的历史记录
+            window.history.back();
+        }
+
+        // 安卓浏览器：尽量减少右滑返回退出页面的概率
+        function preventSwipeBack() {
+            if (!isMobileDevice()) return;
+            // 压入两条当前页历史，让系统返回只消耗缓冲记录
+            history.pushState({ noBack: true }, null, location.href);
+            history.pushState({ noBack: true }, null, location.href);
+            window.addEventListener('popstate', (e) => {
+                history.pushState({ noBack: true }, null, location.href);
+            });
+            // 对屏幕右侧边缘开始的滑动阻止默认行为
+            document.addEventListener('touchstart', (e) => {
+                const touch = e.touches[0];
+                if (touch.clientX > window.innerWidth - 24) {
+                    e.preventDefault();
+                }
+            }, { passive: false });
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function formatTime(ts) {
+            const d = new Date(ts);
+            const h = String(d.getHours()).padStart(2, '0');
+            const m = String(d.getMinutes()).padStart(2, '0');
+            const s = String(d.getSeconds()).padStart(2, '0');
+            return h + ':' + m + ':' + s;
+        }
+
+        // 极简 Markdown 解析器，作为 CDN 加载失败或安卓 WebView 兼容性问题的 fallback
+        function simpleMarkdown(text) {
+            // fallback 保留原始 HTML 标签，与 PC 端 marked 行为一致
+            let html = text.replace(/&/g, '&amp;');
+            // 代码块
+            html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
+            // 行内代码
+            html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+            // 标题
+            html = html.replace(/^###### (.*)$/gim, '<h6>$1</h6>');
+            html = html.replace(/^##### (.*)$/gim, '<h5>$1</h5>');
+            html = html.replace(/^#### (.*)$/gim, '<h4>$1</h4>');
+            html = html.replace(/^### (.*)$/gim, '<h3>$1</h3>');
+            html = html.replace(/^## (.*)$/gim, '<h2>$1</h2>');
+            html = html.replace(/^# (.*)$/gim, '<h1>$1</h1>');
+            // 粗体、斜体
+            html = html.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+            html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+            html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+            // 引用
+            html = html.replace(/^&gt; (.*)$/gim, '<blockquote>$1</blockquote>');
+            // 列表
+            html = html.replace(/^[-\*] (.*)$/gim, '<li>$1</li>');
+            html = html.replace(/(<li>.*?<\/li>(?:\n<li>.*?<\/li>)*)/g, '<ul>$1</ul>');
+            return html.replace(/\n/g, '<br>');
+        }
+
+        function renderMarkdown(text) {
+            if (typeof marked !== 'undefined') {
+                try {
+                    const result = marked.parse(text, { breaks: true, gfm: true, async: false });
+                    if (typeof result === 'string') return result;
+                } catch (e) {
+                    // fallback 到 simpleMarkdown
+                }
+            }
+            return simpleMarkdown(text);
+        }
+
+        function renderMathIn(container) {
+            if (!container || typeof renderMathInElement === 'undefined') return;
+            try {
+                renderMathInElement(container, {
+                    delimiters: [
+                        {left: '$$', right: '$$', display: true},
+                        {left: '$', right: '$', display: false},
+                        {left: '\\[', right: '\\]', display: true},
+                        {left: '\\(', right: '\\)', display: false}
+                    ],
+                    throwOnError: false
+                });
+            } catch(e) {}
+        }
+
+        function renderContent(item) {
+            if (item.is_md) {
+                return `<span class="md-badge">MD</span>${renderMarkdown(item.text)}`;
+            }
+            return escapeHtml(item.text).replace(/\n/g, '<br>');
+        }
+
+        function renderLines(lines) {
+            const container = document.getElementById('lines-container');
+            if (lines.length === 0) {
+                container.innerHTML = `
+                    <div class="empty-state">
+                        <div class="icon"><i class="fa-regular fa-clipboard" style="font-size:64px;opacity:0.4;"></i></div>
+                        <div>暂无内容</div>
+                        <div style="margin-top:10px; font-size:15px;">通过 URL 参数追加文本，或左滑已有条目编辑</div>
+                    </div>
+                `;
+                return;
+            }
+            container.innerHTML = lines.map((item, index) => `
+                <div class="line-wrapper" data-id="${item.id}">
+                    <div class="line-actions">
+                        <button class="action-btn edit" onclick="openEdit('${item.id}')" title="编辑"><i class="fa-solid fa-pen"></i></button>
+                        <button class="action-btn delete" onclick="deleteItem('${item.id}')" title="删除"><i class="fa-solid fa-trash"></i></button>
+                    </div>
+                    <div class="line ${item.is_md ? 'markdown' : ''}" ontouchstart="onTouchStart(event, '${item.id}')" ontouchmove="onTouchMove(event, '${item.id}')" ontouchend="onTouchEnd(event, '${item.id}')">
+                        <span class="line-number">${String(index + 1).padStart(3, '0')}</span>
+                        <span class="line-content ${item.is_md ? 'markdown' : ''}">${renderContent(item)}</span>
+                        <div class="time-badges">
+                            <span class="time-badge created">新增 ${formatTime(item.time)}</span>
+                            <span class="time-badge updated">修改 ${formatTime(item.updated_time || item.time)}</span>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+            bindMouseSwipe();
+            initLongPress();
+            renderMathIn(container);
+        }
+
+        // 鼠标端左滑支持（方便桌面端测试）
+        function bindMouseSwipe() {
+            document.querySelectorAll('.line').forEach(line => {
+                line.onmousedown = (e) => {
+                    const id = line.parentElement.dataset.id;
+                    swipeState.startX = e.clientX;
+                    swipeState.activeItem = id;
+
+                    const onMove = (ev) => {
+                        const delta = ev.clientX - swipeState.startX;
+                        if (delta < 0 && delta > -180) {
+                            line.style.transform = `translateX(${delta}px)`;
+                        }
+                    };
+                    const onUp = (ev) => {
+                        document.removeEventListener('mousemove', onMove);
+                        document.removeEventListener('mouseup', onUp);
+                        const delta = ev.clientX - swipeState.startX;
+                        closeAllSwipe();
+                        if (delta < -60) {
+                            line.classList.add('open');
+                            line.style.transform = '';
+                        } else {
+                            line.style.transform = '';
+                        }
+                        swipeState.activeItem = null;
+                    };
+                    document.addEventListener('mousemove', onMove);
+                    document.addEventListener('mouseup', onUp);
+                };
+            });
+        }
+
+        function onTouchStart(e, id) {
+            swipeState.startX = e.touches[0].clientX;
+            swipeState.activeItem = id;
+        }
+
+        function onTouchMove(e, id) {
+            const line = e.currentTarget;
+            const delta = e.touches[0].clientX - swipeState.startX;
+            if (delta < 0 && delta > -180) {
+                line.style.transform = `translateX(${delta}px)`;
+            }
+        }
+
+        function onTouchEnd(e, id) {
+            const line = e.currentTarget;
+            const endX = e.changedTouches[0].clientX;
+            const delta = endX - swipeState.startX;
+            closeAllSwipe();
+            if (delta < -60) {
+                line.classList.add('open');
+            }
+            line.style.transform = '';
+            swipeState.activeItem = null;
+        }
+
+        function closeAllSwipe() {
+            document.querySelectorAll('.line.open').forEach(el => el.classList.remove('open'));
+        }
+
+        // 长按操作菜单
+        function initLongPress() {
+            let timer = null;
+            let startX = 0, startY = 0;
+            const THRESHOLD = 400;
+            const MOVE_THRESHOLD = 10;
+
+            function start(e, id) {
+                const touch = e.touches ? e.touches[0] : e;
+                startX = touch.clientX;
+                startY = touch.clientY;
+                timer = setTimeout(() => {
+                    timer = null;
+                    // 触发 haptic 反馈（如果支持）
+                    if (navigator.vibrate) navigator.vibrate(40);
+                    showItemActions(id);
+                }, THRESHOLD);
+            }
+
+            function cancel() {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+            }
+
+            function onMove(e) {
+                if (!timer) return;
+                const touch = e.touches ? e.touches[0] : e;
+                const dx = Math.abs(touch.clientX - startX);
+                const dy = Math.abs(touch.clientY - startY);
+                if (dx > MOVE_THRESHOLD || dy > MOVE_THRESHOLD) {
+                    cancel();
+                }
+            }
+
+            document.querySelectorAll('.line').forEach(line => {
+                const id = line.parentElement.dataset.id;
+                line.addEventListener('touchstart', (e) => start(e, id), { passive: true });
+                line.addEventListener('touchend', cancel);
+                line.addEventListener('touchmove', onMove, { passive: true });
+                line.addEventListener('touchcancel', cancel);
+                line.addEventListener('contextmenu', (e) => e.preventDefault());
+
+                line.addEventListener('mousedown', (e) => start(e, id));
+                line.addEventListener('mouseup', cancel);
+                line.addEventListener('mousemove', onMove);
+                line.addEventListener('mouseleave', cancel);
+            });
+        }
+
+        async function showItemActions(id) {
+            closeAllSwipe();
+            const action = await openActionSheet('操作', [
+                { text: '编辑', icon: 'fa-solid fa-pen', value: 'edit' },
+                { text: '删除', icon: 'fa-solid fa-trash', class: 'delete', value: 'delete' }
+            ]);
+            if (action === 'edit') openEdit(id);
+            else if (action === 'delete') deleteItem(id);
+        }
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.line-wrapper')) {
+                closeAllSwipe();
+            }
+        });
+
+        function setLiveStatus(online) {
+            const badge = document.getElementById('liveBadge');
+            const text = document.getElementById('liveText');
+            if (online) {
+                badge.classList.remove('offline');
+                text.textContent = '实时同步中';
+            } else {
+                badge.classList.add('offline');
+                text.textContent = '连接断开';
+            }
+        }
+
+        async function loadData() {
+            try {
+                const resp = await fetch('/api/data');
+                linesCache = await resp.json();
+                renderLines(linesCache);
+            } catch(e) {
+                document.getElementById('lines-container').innerHTML = `
+                    <div class="empty-state">
+                        <div class="icon"><i class="fa-solid fa-triangle-exclamation" style="font-size:64px;opacity:0.4;"></i></div>
+                        <div>加载失败</div>
+                    </div>
+                `;
+            }
+        }
+
+        function connectSSE() {
+            if (eventSource) {
+                eventSource.close();
+            }
+            eventSource = new EventSource('/api/events');
+
+            eventSource.onmessage = (e) => {
+                try {
+                    const lines = JSON.parse(e.data);
+                    linesCache = lines;
+                    renderLines(lines);
+                    setLiveStatus(true);
+                } catch(err) {
+                    console.error('SSE parse error:', err);
+                }
+            };
+
+            eventSource.onerror = () => {
+                setLiveStatus(false);
+                setTimeout(connectSSE, 3000);
+            };
+
+            eventSource.onopen = () => {
+                setLiveStatus(true);
+            };
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 2000);
+        }
+
+        let dialogResolve = null;
+        let dialogMode = 'confirm';
+
+        function openDialog(title, msg, buttons) {
+            const overlay = document.getElementById('dialogOverlay');
+            document.getElementById('dialogTitle').textContent = title;
+            document.getElementById('dialogMsg').textContent = msg || '';
+            document.getElementById('dialogMsg').style.display = msg ? 'block' : 'none';
+            const actions = document.getElementById('dialogActions');
+            actions.innerHTML = '';
+            actions.className = 'dialog-actions';
+            buttons.forEach(btn => {
+                const el = document.createElement('button');
+                el.className = 'dialog-btn ' + (btn.class || 'primary');
+                el.textContent = btn.text;
+                el.onclick = () => {
+                    closeDialog(true, btn.value);
+                    if (btn.onClick) btn.onClick();
+                };
+                actions.appendChild(el);
+            });
+            dialogMode = 'confirm';
+            overlay.classList.add('show');
+            return new Promise(resolve => { dialogResolve = resolve; });
+        }
+
+        function openActionSheet(title, actions) {
+            const overlay = document.getElementById('dialogOverlay');
+            document.getElementById('dialogTitle').textContent = title;
+            document.getElementById('dialogMsg').textContent = '';
+            document.getElementById('dialogMsg').style.display = 'none';
+            const box = document.getElementById('dialogActions');
+            box.innerHTML = '';
+            box.className = 'action-list';
+            actions.forEach(action => {
+                const el = document.createElement('button');
+                el.className = 'action-item ' + (action.class || '');
+                el.innerHTML = (action.icon ? `<i class="${action.icon}"></i> ` : '') + action.text;
+                el.onclick = () => {
+                    closeDialog(true, action.value);
+                    if (action.onClick) action.onClick();
+                };
+                box.appendChild(el);
+            });
+            dialogMode = 'actions';
+            overlay.classList.add('show');
+            return new Promise(resolve => { dialogResolve = resolve; });
+        }
+
+        function closeDialog(fireResult, value) {
+            document.getElementById('dialogOverlay').classList.remove('show');
+            if (dialogResolve) {
+                dialogResolve(fireResult ? value : false);
+                dialogResolve = null;
+            }
+        }
+
+        async function showConfirm(title, msg) {
+            return await openDialog(title, msg, [
+                { text: '取消', class: 'secondary', value: false },
+                { text: '删除', class: 'danger', value: true }
+            ]);
+        }
+
+        function showAlert(title, msg) {
+            openDialog(title, msg, [{ text: '知道了', class: 'primary', value: true }]);
+        }
+
+        function isMobileDevice() {
+            return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+                || (window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 768);
+        }
+
+        function openEdit(id) {
+            const item = linesCache.find(x => x.id === id);
+            if (!item) return;
+            editorState = {
+                id,
+                text: item.text,
+                isMd: !!item.is_md,
+                updatedTime: item.updated_time || item.time || 0,
+                isMobile: isMobileDevice(),
+                mobileTab: 'edit'
+            };
+            if (editorState.isMobile) {
+                showMobileEdit();
+            } else {
+                showDesktopEdit();
+            }
+            syncEditorUI();
+            closeAllSwipe();
+        }
+
+        function showDesktopEdit() {
+            document.getElementById('editModal').classList.add('show');
+        }
+
+        function hideEditModal() {
+            document.getElementById('editModal').classList.remove('show');
+            editorState.id = null;
+        }
+
+        function closeEditModal(e) {
+            if (e.target.id === 'editModal') {
+                hideEditModal();
+            }
+        }
+
+        function showMobileEdit() {
+            document.getElementById('mobileSheetOverlay').classList.add('show');
+            document.getElementById('mobileEditSheet').classList.add('show');
+            document.body.style.overflow = 'hidden';
+            switchMobileTab('edit', false);
+        }
+
+        function hideMobileEdit() {
+            document.getElementById('mobileSheetOverlay').classList.remove('show');
+            document.getElementById('mobileEditSheet').classList.remove('show');
+            document.body.style.overflow = '';
+            editorState.id = null;
+        }
+
+        function renderPreviewHtml(text, isMd) {
+            if (isMd) return renderMarkdown(text);
+            return escapeHtml(text).replace(/\n/g, '<br>');
+        }
+
+        function syncEditorUI() {
+            // 桌面端
+            document.getElementById('editTextarea').value = editorState.text;
+            document.getElementById('mdToggle').checked = editorState.isMd;
+            document.getElementById('modeLabel').textContent = editorState.isMd ? 'Markdown 模式' : '纯文本模式';
+            document.getElementById('previewBox').innerHTML = renderPreviewHtml(editorState.text, editorState.isMd);
+
+            // 移动端
+            document.getElementById('mobileEditTextarea').value = editorState.text;
+            document.getElementById('mobileMdToggle').checked = editorState.isMd;
+            document.getElementById('mobileModeLabel').textContent = editorState.isMd ? 'Markdown 模式' : '纯文本模式';
+            document.getElementById('mobilePreviewBox').innerHTML = renderPreviewHtml(editorState.text, editorState.isMd);
+        }
+
+        function onMdToggleChange() {
+            editorState.isMd = document.getElementById('mdToggle').checked;
+            syncEditorUI();
+        }
+
+        function onMobileMdToggleChange() {
+            editorState.isMd = document.getElementById('mobileMdToggle').checked;
+            syncEditorUI();
+        }
+
+        function updatePreview() {
+            editorState.text = document.getElementById('editTextarea').value;
+            const box = document.getElementById('previewBox');
+            box.innerHTML = renderPreviewHtml(editorState.text, editorState.isMd);
+            renderMathIn(box);
+        }
+
+        function onMobileEditorInput() {
+            editorState.text = document.getElementById('mobileEditTextarea').value;
+            const box = document.getElementById('mobilePreviewBox');
+            box.innerHTML = renderPreviewHtml(editorState.text, editorState.isMd);
+            renderMathIn(box);
+        }
+
+        function switchMobileTab(tab, updateState = true) {
+            if (updateState) editorState.mobileTab = tab;
+            document.getElementById('mobileTabEdit').classList.toggle('active', tab === 'edit');
+            document.getElementById('mobileTabPreview').classList.toggle('active', tab === 'preview');
+            document.getElementById('mobileSheetBody').classList.toggle('preview', tab === 'preview');
+            if (tab === 'preview') {
+                document.getElementById('mobilePreviewBox').innerHTML = renderPreviewHtml(editorState.text, editorState.isMd);
+            }
+        }
+
+        document.getElementById('editTextarea').addEventListener('input', updatePreview);
+
+        async function saveEdit() {
+            if (!editorState.id) return;
+            const text = editorState.isMobile
+                ? document.getElementById('mobileEditTextarea').value
+                : document.getElementById('editTextarea').value;
+            try {
+                const resp = await fetch('/api/edit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id: editorState.id,
+                        text,
+                        is_md: editorState.isMd,
+                        updated_time: editorState.updatedTime
+                    })
+                });
+                const result = await resp.json();
+                if (result.ok) {
+                    showToast('保存成功');
+                    if (editorState.isMobile) hideMobileEdit();
+                    else hideEditModal();
+                } else if (resp.status === 409 || result.error === 'conflict') {
+                    showAlert('提交失败', '1s内有其他人对该数据进行了操作', 'error');
+                } else {
+                    showToast('保存失败: ' + (result.error || '未知错误'));
+                }
+            } catch(e) {
+                showToast('网络错误');
+            }
+        }
+
+        async function deleteItem(id) {
+            const ok = await showConfirm('删除', '确定要删除这条内容吗？');
+            if (!ok) return;
+            closeAllSwipe();
+            try {
+                const resp = await fetch('/api/delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id })
+                });
+                const result = await resp.json();
+                if (result.ok) {
+                    showToast('删除成功');
+                } else {
+                    showToast('删除失败: ' + (result.error || '未知错误'));
+                }
+            } catch(e) {
+                showToast('网络错误');
+            }
+        }
+
+        initTheme();
+        preventSwipeBack();
+        loadData();
+        connectSSE();
+    </script>
+</body>
+</html>

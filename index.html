@@ -2,6 +2,549 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <script>
+/**
+ * ═══════════════════════════════════════════════════════════════
+ * 反注入防护脚本 — 终极配置版
+ * ═══════════════════════════════════════════════════════════════
+ * 
+ * 部署在第三方服务器时，防止托管平台注入广告、追踪脚本、iframe、弹窗等。
+ * 
+ * 【使用方法】
+ * 只需要修改下面 "CONFIG 配置区" 的内容，不需要看懂其他代码。
+ * 每次发现新的注入特征，往下追加即可。
+ * 
+ * 【拦截层级】（由内而外，层层兜底）
+ *  Layer 1: CSS 强制隐藏 — 即使注入元素插入 DOM，也立即不可见
+ *  Layer 2: 原生 API 重写 — 在元素创建/插入源头拦截
+ *  Layer 3: MutationObserver — 监控 DOM 变化并移除
+ *  Layer 4: 定时清理 — 处理各种异步/延迟注入
+ *  Layer 5: Shadow DOM 防护 — 防止通过 shadow root 绕过
+ * ═══════════════════════════════════════════════════════════════
+ */
+(function () {
+    'use strict';
+
+    // ═══════════════════════════════════════════════════════════
+    // ║  CONFIG 配置区 —— 只改这里，不需要改其他代码              ║
+    // ═══════════════════════════════════════════════════════════
+    var CONFIG = {
+
+        // ── 1. 关键词黑名单 ──────────────────────────────────
+        // 元素的 id、class、name、data-* 等属性包含这些关键词 → 强制隐藏并移除
+        // 支持：部分匹配（如 'mcai' 能匹配 'mcai-inject-bubble'）
+        keywords: [
+            // === MonkeyCode AI 平台 ===
+            'mcai-inject',          // 注入气泡
+            'monkeycode',           // 品牌名
+            'monkeycode-ai',        // 品牌名
+
+            // === 通用广告/追踪特征 ===
+            'shangma',              // 上码
+            'upma',                 // upma
+            'branding',             // 品牌标识
+            'report-modal',         // 举报弹窗
+            'micro-widget',         // 微组件
+            'widget-ad',            // 广告组件
+            'widget-brand',         // 品牌组件
+            'ad-container',         // 广告容器
+            'sponsor-banner',       // 赞助商横幅
+            'injected-',            // 注入前缀
+            'injected_by_',         // 注入前缀
+            'promo-',               // 推广前缀
+            'advert-',              // 广告前缀
+            'adsby',                // Google Ads
+        ],
+
+        // ── 2. 域名黑名单 ──────────────────────────────────────
+        // 元素的 src、href、data、action 等 URL 属性包含这些域名 → 强制隐藏并移除
+        // 支持：部分匹配（如 'upma.cn' 能匹配 'https://cdn.upma.cn/xxx.js'）
+        domains: [
+            // === MonkeyCode AI 平台 ===
+            'monkeycode-ai.online',
+            'monkeycode-ai',
+            'mcai',
+
+            // === 通用广告/追踪域名 ===
+            'upma.cn',
+            'upma.com',
+            'shangma',
+            'adsystem',
+            'doubleclick',
+            'googlesyndication',
+            'googleads',
+            'facebook.com/tr',
+            'analytics',
+            'googletagmanager',
+            'googleanalytics',
+        ],
+
+        // ── 3. CSS 选择器黑名单 ────────────────────────────────
+        // 直接写 CSS 选择器，命中即隐藏+移除
+        // 适合：已知固定 id/class 的注入元素
+        selectors: [
+            // === MonkeyCode AI 平台 ===
+            '#mcai-inject-bubble',
+            '[id*="mcai-inject"]',
+            '[class*="monkeycode"]',
+
+            // === 通用 ===
+            'iframe[src*="ads"]',
+            'script[src*="analytics"]',
+        ],
+
+        // ── 4. 标签强制拦截 ──────────────────────────────────
+        // 这些标签类型一律拦截（无论内容是什么）
+        // 可选值: 'iframe', 'object', 'embed', 'canvas' 等
+        blockedTags: [
+            'iframe',       // 广告/追踪常用 iframe
+        ],
+
+        // ── 5. 可信 CDN 白名单 ──────────────────────────────
+        // 这些域名的资源不会被误杀（本项目依赖的外部资源）
+        trustedCdns: [
+            'cdn.jsdelivr.net',
+            'cdnjs.cloudflare.com',
+            'unpkg.com',
+            'fonts.googleapis.com',
+            'fonts.gstatic.com',
+        ],
+
+        // ── 6. 高级：完全禁止的样式 ───────────────────────────
+        // 被拦截的元素会被强制应用这些样式（display:none 是最关键的）
+        // 注意：这里用 !important 确保最高优先级
+        hideStyles: {
+            'display': 'none !important',
+            'visibility': 'hidden !important',
+            'opacity': '0 !important',
+            'height': '0 !important',
+            'width': '0 !important',
+            'overflow': 'hidden !important',
+            'pointer-events': 'none !important',
+            'position': 'absolute !important',
+            'z-index': '-9999 !important',
+        },
+
+        // ── 7. 调试模式 ──────────────────────────────────────
+        // 设为 true 可在控制台看到拦截日志
+        debug: false,
+    };
+    // ═══════════════════════════════════════════════════════════
+    // ║  CONFIG 配置区结束 —— 下面不需要改                       ║
+    // ═══════════════════════════════════════════════════════════
+
+
+    var isCleaning = false;
+    var styleInjected = false;
+    var originalMethods = {};
+
+    // === 工具函数 ===
+
+    function log() {
+        if (CONFIG.debug && console && console.log) {
+            console.log.apply(console, ['[AntiInject]',].concat(Array.prototype.slice.call(arguments)));
+        }
+    }
+
+    function isTrustedCdn(url) {
+        if (!url) return false;
+        var lower = url.toLowerCase();
+        for (var i = 0; i < CONFIG.trustedCdns.length; i++) {
+            if (lower.indexOf(CONFIG.trustedCdns[i].toLowerCase()) !== -1) return true;
+        }
+        return false;
+    }
+
+    function containsAny(text, list) {
+        if (!text) return false;
+        var lower = text.toLowerCase();
+        for (var i = 0; i < list.length; i++) {
+            if (lower.indexOf(list[i].toLowerCase()) !== -1) return true;
+        }
+        return false;
+    }
+
+    // === Layer 1: 注入 CSS 强制隐藏规则 ===
+    // 即使注入元素成功插入 DOM，CSS 会立即让它不可见
+    function injectHideCSS() {
+        if (styleInjected) return;
+        styleInjected = true;
+
+        var css = '';
+
+        // 1. 根据关键词生成属性选择器
+        for (var i = 0; i < CONFIG.keywords.length; i++) {
+            var kw = CONFIG.keywords[i];
+            css += '[id*="' + kw + '"], [class*="' + kw + '"], [name*="' + kw + '"], [data-*="' + kw + '"] { ';
+            for (var prop in CONFIG.hideStyles) {
+                css += prop + ': ' + CONFIG.hideStyles[prop] + '; ';
+            }
+            css += '}
+';
+        }
+
+        // 2. 根据选择器直接隐藏
+        for (var j = 0; j < CONFIG.selectors.length; j++) {
+            css += CONFIG.selectors[j] + ' { ';
+            for (var prop2 in CONFIG.hideStyles) {
+                css += prop2 + ': ' + CONFIG.hideStyles[prop2] + '; ';
+            }
+            css += '}
+';
+        }
+
+        // 3. 根据域名隐藏（src/href 属性包含黑名单域名）
+        for (var k = 0; k < CONFIG.domains.length; k++) {
+            var domain = CONFIG.domains[k];
+            css += '[src*="' + domain + '"], [href*="' + domain + '"], [data*="' + domain + '"] { ';
+            for (var prop3 in CONFIG.hideStyles) {
+                css += prop3 + ': ' + CONFIG.hideStyles[prop3] + '; ';
+            }
+            css += '}
+';
+        }
+
+        // 4. 强制拦截的标签
+        for (var t = 0; t < CONFIG.blockedTags.length; t++) {
+            css += CONFIG.blockedTags[t] + ' { ';
+            for (var prop4 in CONFIG.hideStyles) {
+                css += prop4 + ': ' + CONFIG.hideStyles[prop4] + '; ';
+            }
+            css += '}
+';
+        }
+
+        var style = document.createElement('style');
+        style.textContent = css;
+        style.setAttribute('data-anti-inject', 'true');
+
+        // 尽早插入到 head
+        var head = document.head || document.documentElement;
+        if (head) {
+            head.appendChild(style);
+            log('CSS 隐藏规则已注入，共', css.split('\n').length, '条');
+        }
+    }
+
+    // === Layer 2: 核心判断 — 元素是否应被拦截 ===
+
+    function isBlocked(el) {
+        if (!el || el.nodeType !== 1) return false;
+        var tagName = el.tagName.toLowerCase();
+
+        // 1. 标签强制拦截
+        for (var i = 0; i < CONFIG.blockedTags.length; i++) {
+            if (tagName === CONFIG.blockedTags[i]) {
+                log('拦截标签:', tagName);
+                return true;
+            }
+        }
+
+        // 2. script 标签特殊处理
+        if (tagName === 'script') {
+            var src = el.getAttribute('src') || '';
+            if (src) {
+                if (isTrustedCdn(src)) return false;
+                if (containsAny(src, CONFIG.domains)) {
+                    log('拦截脚本(src):', src);
+                    return true;
+                }
+                if (containsAny(src, CONFIG.keywords)) {
+                    log('拦截脚本(keyword):', src);
+                    return true;
+                }
+            }
+            if (el.textContent && containsAny(el.textContent, CONFIG.keywords)) {
+                log('拦截内联脚本');
+                return true;
+            }
+            return false;
+        }
+
+        // 3. link 标签
+        if (tagName === 'link') {
+            var href = el.getAttribute('href') || '';
+            if (href) {
+                if (isTrustedCdn(href)) return false;
+                if (containsAny(href, CONFIG.domains) || containsAny(href, CONFIG.keywords)) {
+                    log('拦截链接:', href);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // 4. 检查所有 URL 类属性
+        var urlAttrs = ['src', 'href', 'data', 'action', 'poster', 'background'];
+        for (var u = 0; u < urlAttrs.length; u++) {
+            var val = el.getAttribute(urlAttrs[u]);
+            if (val && (containsAny(val, CONFIG.domains) || containsAny(val, CONFIG.keywords))) {
+                log('拦截(URL属性):', urlAttrs[u], '=', val);
+                return true;
+            }
+        }
+
+        // 5. 检查 id、class、name
+        var id = el.id || '';
+        var cls = typeof el.className === 'string' ? el.className : '';
+        var name = el.getAttribute('name') || '';
+        if (containsAny(id, CONFIG.keywords) || containsAny(cls, CONFIG.keywords) || containsAny(name, CONFIG.keywords)) {
+            log('拦截(属性): id=', id, 'class=', cls);
+            return true;
+        }
+
+        // 6. 检查所有 data-* 属性
+        var attrs = el.attributes;
+        for (var a = 0; a < attrs.length; a++) {
+            var attrName = attrs[a].name;
+            var attrValue = attrs[a].value;
+            if (attrName.indexOf('data-') === 0 && (containsAny(attrValue, CONFIG.keywords) || containsAny(attrValue, CONFIG.domains))) {
+                log('拦截(data属性):', attrName);
+                return true;
+            }
+            // 事件处理器中的注入域名
+            if (attrName.indexOf('on') === 0 && containsAny(attrValue, CONFIG.domains)) {
+                log('拦截(事件属性):', attrName);
+                return true;
+            }
+        }
+
+        // 7. 检查 style 属性
+        var style = el.getAttribute('style') || '';
+        if (containsAny(style, CONFIG.domains)) {
+            log('拦截(style):', style.substring(0, 50));
+            return true;
+        }
+
+        // 8. 检查是否命中 CSS 选择器黑名单
+        for (var s = 0; s < CONFIG.selectors.length; s++) {
+            try {
+                if (el.matches && el.matches(CONFIG.selectors[s])) {
+                    log('拦截(选择器):', CONFIG.selectors[s]);
+                    return true;
+                }
+            } catch (e) {}
+        }
+
+        return false;
+    }
+
+    // === Layer 2.5: 重写原生 DOM API（源头拦截）===
+    // 这是最关键的防线：在元素被插入 DOM 之前就拦截
+
+    function hookNativeAPIs() {
+        if (originalMethods.createElement) return; // 已 hook
+
+        var docProto = Document.prototype;
+        var elProto = Element.prototype;
+        var nodeProto = Node.prototype;
+
+        // 1. 拦截 document.createElement
+        originalMethods.createElement = docProto.createElement;
+        docProto.createElement = function(tagName) {
+            var el = originalMethods.createElement.call(this, tagName);
+            if (isBlocked(el)) {
+                log('源头拦截 createElement:', tagName);
+                // 返回一个不可见的占位元素，而不是 null（避免报错）
+                var placeholder = originalMethods.createElement.call(this, 'div');
+                placeholder.style.display = 'none';
+                placeholder.setAttribute('data-anti-inject-blocked', tagName);
+                return placeholder;
+            }
+            return el;
+        };
+
+        // 2. 拦截 appendChild
+        originalMethods.appendChild = nodeProto.appendChild;
+        nodeProto.appendChild = function(child) {
+            if (child && child.nodeType === 1 && isBlocked(child)) {
+                log('源头拦截 appendChild');
+                return child; // 假装插入成功，实际没进 DOM
+            }
+            return originalMethods.appendChild.call(this, child);
+        };
+
+        // 3. 拦截 insertBefore
+        originalMethods.insertBefore = nodeProto.insertBefore;
+        nodeProto.insertBefore = function(newNode, refNode) {
+            if (newNode && newNode.nodeType === 1 && isBlocked(newNode)) {
+                log('源头拦截 insertBefore');
+                return newNode;
+            }
+            return originalMethods.insertBefore.call(this, newNode, refNode);
+        };
+
+        // 4. 拦截 replaceChild
+        originalMethods.replaceChild = nodeProto.replaceChild;
+        nodeProto.replaceChild = function(newNode, oldNode) {
+            if (newNode && newNode.nodeType === 1 && isBlocked(newNode)) {
+                log('源头拦截 replaceChild');
+                return oldNode;
+            }
+            return originalMethods.replaceChild.call(this, newNode, oldNode);
+        };
+
+        // 5. 拦截 innerHTML / outerHTML 设置（通过属性描述符）
+        try {
+            var innerHTMLDesc = Object.getOwnPropertyDescriptor(elProto, 'innerHTML');
+            if (innerHTMLDesc && innerHTMLDesc.set) {
+                originalMethods.innerHTMLSetter = innerHTMLDesc.set;
+                Object.defineProperty(elProto, 'innerHTML', {
+                    set: function(value) {
+                        // 简单过滤：如果包含黑名单关键词，阻止设置
+                        if (typeof value === 'string' && containsAny(value, CONFIG.keywords)) {
+                            log('源头拦截 innerHTML');
+                            return;
+                        }
+                        originalMethods.innerHTMLSetter.call(this, value);
+                    },
+                    get: innerHTMLDesc.get
+                });
+            }
+        } catch (e) {}
+
+        log('原生 DOM API 已 hook');
+    }
+
+    // === Layer 3: MutationObserver 清理 ===
+
+    function removeBlocked(root) {
+        if (isCleaning) return 0;
+        isCleaning = true;
+        root = root || document;
+        var removed = 0;
+
+        try {
+            var all = root.querySelectorAll('*');
+            for (var i = all.length - 1; i >= 0; i--) {
+                if (all[i] && all[i].parentNode && isBlocked(all[i])) {
+                    try {
+                        all[i].remove();
+                        removed++;
+                    } catch (e) {}
+                }
+            }
+        } finally {
+            isCleaning = false;
+        }
+        return removed;
+    }
+
+    function clean() {
+        var count = removeBlocked(document);
+        if (count > 0) log('MutationObserver 清理:', count, '个元素');
+    }
+
+    // === Layer 4: Shadow DOM 防护 ===
+    // 防止注入脚本通过 Shadow DOM 绕过 MutationObserver
+
+    function hookShadowDOM() {
+        if (!Element.prototype.attachShadow) return;
+        var originalAttachShadow = Element.prototype.attachShadow;
+        Element.prototype.attachShadow = function(init) {
+            var shadow = originalAttachShadow.call(this, init);
+            // 对新的 shadow root 也启动 MutationObserver
+            var shadowObserver = new MutationObserver(function(mutations) {
+                for (var i = 0; i < mutations.length; i++) {
+                    if (mutations[i].type === 'childList') {
+                        var added = mutations[i].addedNodes;
+                        for (var j = 0; j < added.length; j++) {
+                            if (added[j].nodeType === 1 && isBlocked(added[j])) {
+                                try { added[j].remove(); } catch(e) {}
+                            }
+                        }
+                    }
+                }
+            });
+            shadowObserver.observe(shadow, { childList: true, subtree: true });
+            return shadow;
+        };
+        log('Shadow DOM 已 hook');
+    }
+
+    // === 启动流程 ===
+
+    function init() {
+        // 1. 注入 CSS（即使 JS 后续被篡改，CSS 规则仍然生效）
+        injectHideCSS();
+
+        // 2. Hook 原生 API（源头拦截）
+        hookNativeAPIs();
+
+        // 3. Hook Shadow DOM
+        hookShadowDOM();
+
+        // 4. 立即清理已注入的内容
+        clean();
+
+        // 5. MutationObserver 持续监控
+        var observer = new MutationObserver(function(mutations) {
+            if (isCleaning) return;
+            var needClean = false;
+            for (var i = 0; i < mutations.length; i++) {
+                var m = mutations[i];
+                if (m.type === 'childList' && m.addedNodes.length > 0) {
+                    needClean = true;
+                    // 快速处理：直接检查新增节点
+                    for (var j = 0; j < m.addedNodes.length; j++) {
+                        var node = m.addedNodes[j];
+                        if (node.nodeType === 1 && isBlocked(node)) {
+                            try { node.remove(); } catch(e) {}
+                        }
+                    }
+                }
+            }
+            if (needClean) {
+                clean();
+            }
+        });
+
+        function startObserve() {
+            if (document.documentElement) {
+                observer.observe(document.documentElement, {
+                    childList: true,
+                    subtree: true
+                });
+            }
+        }
+        startObserve();
+
+        // 6. 多阶段定时清理
+        var timers = [50, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 8000, 12000, 20000];
+        timers.forEach(function(delay) {
+            setTimeout(clean, delay);
+        });
+
+        // 7. 持续监控（每2秒，共30次 = 60秒覆盖）
+        var count = 0;
+        var interval = setInterval(function() {
+            clean();
+            count++;
+            if (count >= 30) clearInterval(interval);
+        }, 2000);
+
+        log('反注入系统已启动');
+    }
+
+    // === 多阶段执行 ===
+
+    if (document.readyState === 'loading') {
+        init();
+    }
+    document.addEventListener('DOMContentLoaded', init);
+    window.addEventListener('load', init);
+
+    // 暴露调试接口
+    window.__antiInject = {
+        config: CONFIG,
+        isBlocked: isBlocked,
+        clean: clean,
+        injectCSS: injectHideCSS,
+        log: log
+    };
+})();
+
+</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>文本收集同步器</title>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
