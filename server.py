@@ -25,7 +25,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import http.client
 
 # === 配置 ===
-PORT = 9954
+# PORT = 9954
+PORT = int(os.environ.get("PORT", 9954))
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(SCRIPT_DIR, "data.txt")
 HTML_FILE = os.path.join(SCRIPT_DIR, "index.html")
