@@ -1,9 +1,0 @@
-services:
-  - type: web
-    name: synnotes
-    env: python
-    buildCommand: ""
-    startCommand: python server.py
-    envVars:
-      - key: PORT
-        value: 9954
